@@ -1,0 +1,51 @@
+# Speed Radar (Raspberry Pi + OPS243-A radar in the front-yard tree).
+# Source: github.com/ekiczek/raspberry-pi-speed-radar (homeassistant/).
+# The Pi publishes over MQTT (Mosquitto add-on) and creates its own entities through
+# MQTT discovery; this package adds daily counts and an alert. Dashboard:
+# dashboards/speed_radar.yaml, card: www/speed-radar-card.js.
+
+utility_meter:
+  speed_radar_vehicles_today:
+    unique_id: speed_radar_vehicles_today
+    name: Speed radar vehicles today
+    source: sensor.speed_radar_vehicles
+    cycle: daily
+  speed_radar_speeders_today:
+    unique_id: speed_radar_speeders_today
+    name: Speed radar speeders today
+    source: sensor.speed_radar_speeders
+    cycle: daily
+
+automation:
+  - id: speed_radar_offline_alert
+    alias: Speed radar - offline alert
+    mode: queued
+    triggers:
+      # unavailable = the Pi is off the network; off = the radar module is not responding.
+      - trigger: state
+        entity_id: binary_sensor.speed_radar_radar_sensor
+        to: ["off", "unavailable"]
+        for: "00:30:00"
+        id: down
+      - trigger: state
+        entity_id: binary_sensor.speed_radar_radar_sensor
+        from: ["off", "unavailable"]
+        to: "on"
+        id: up
+    conditions:
+      # Only report recovery after a real (alerted) outage, not HA-restart blips.
+      - condition: template
+        value_template: >-
+          {{ trigger.id == 'down' or
+             (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 1800 }}
+    actions:
+      - action: notify.send_message
+        target:
+          entity_id: notify.home_assistant_ethan
+        data:
+          title: "Speed radar {{ 'DOWN' if trigger.id == 'down' else 'back up' }}"
+          message: |-
+            {% if trigger.id == 'down' and trigger.to_state.state == 'unavailable' %}The radar Pi has been off the network for 30 minutes.
+            {% elif trigger.id == 'down' %}The Pi is online but the radar module has not responded for 30 minutes.
+            {% else %}The speed radar is working again.{% endif %}
+            Check: ssh speed-radar 'systemctl status speed-radar; journalctl -u speed-radar -n 30'

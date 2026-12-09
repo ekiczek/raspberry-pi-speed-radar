@@ -1,3 +1,8 @@
+# Local settings with secrets (MQTT password, Wi-Fi)
+config/*.env
+config/network-config
+
+# Local files from the AWS version (v1, branch aws-legacy), incl. device certificates
 network-config
 user-data
 command_line_utils.py
@@ -8,6 +13,8 @@ root-CA.crt
 start.sh
 connect_device_package.zip
 aws-iot-device-sdk-python-v2/
+aws_iot_thing_connect/
+.DS_Store
 
 # GitHub Python .gitignore template is below
 

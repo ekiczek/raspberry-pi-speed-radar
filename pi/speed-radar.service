@@ -1,0 +1,23 @@
+[Unit]
+Description=Speed radar (OPS243-A to MQTT)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=speedradar
+Group=speedradar
+SupplementaryGroups=dialout
+EnvironmentFile=/etc/speed-radar/speed-radar.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/speed-radar/speed_radar.py
+Restart=always
+RestartSec=10
+StateDirectory=speed-radar
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
