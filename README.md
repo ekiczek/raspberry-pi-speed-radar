@@ -1,5 +1,7 @@
 # raspberry-pi-speed-radar
 
+> **This is the archived AWS version (v1)** on the `aws-legacy` branch, also tagged `aws-v1`. The `main` branch now has the local, Home Assistant-based version. The cloud-init files on this branch download `bootstrap.sh` from this branch, so following these instructions still installs the AWS version.
+
 This repo contains details to build your Raspberry Pi speed radar.
 
 The device consists of a Raspberry Pi 4, powered via a USB charger, and an OmniPreSense OPS243-A Doppler Radar Sensor. Version 1 connects to a nearby wifi network, sends the collected data to AWS IoT Core, which in turn routes it to AWS Timestream, which is then queried by an AWS Managed Grafana dashboard to display results like this:
