@@ -1,0 +1,96 @@
+# Dashboard /speed-radar - YAML mode.
+# Source: github.com/ekiczek/raspberry-pi-speed-radar (homeassistant/).
+# Edit here; changes show on browser refresh (no restart needed).
+#   Recent traffic (last 24 h - 7 days, every vehicle) -> custom:speed-radar-card
+#   Long-term trends (daily, kept indefinitely)        -> long-term statistics
+#   Device health                                      -> diagnostics from the Pi
+
+views:
+- title: Speed Radar
+  path: speed-radar
+  type: sections
+  max_columns: 4
+  sections:
+
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Traffic on our street
+      heading_style: title
+      icon: mdi:car-speed-limiter
+      badges:
+      - type: entity
+        entity: binary_sensor.speed_radar_radar_sensor
+        show_state: true
+        state_content: name
+        color: red
+        visibility:
+        - condition: state
+          entity: binary_sensor.speed_radar_radar_sensor
+          state_not: 'on'
+    - type: tile
+      entity: sensor.speed_radar_vehicles_today
+      name: Vehicles today
+      grid_options: {columns: 4}
+    - type: tile
+      entity: sensor.speed_radar_speeders_today
+      name: Over the limit today
+      grid_options: {columns: 4}
+    - type: tile
+      entity: sensor.speed_radar_last_vehicle_speed
+      name: Last vehicle
+      state_content: [state, last_updated]
+      grid_options: {columns: 4}
+    - type: custom:speed-radar-card
+      entity: sensor.speed_radar_last_vehicle_speed
+      speed_limit_entity: sensor.speed_radar_speed_limit
+      hours: 24
+      grid_options: {columns: full}
+
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Long-term trends
+      heading_style: title
+      icon: mdi:chart-timeline-variant
+    - type: statistics-graph
+      title: Vehicles per day
+      entities:
+      - entity: sensor.speed_radar_vehicles
+        name: All vehicles
+      - entity: sensor.speed_radar_speeders
+        name: Over the limit
+      stat_types: [change]
+      chart_type: bar
+      period: day
+      days_to_show: 30
+      grid_options: {columns: 12}
+    - type: statistics-graph
+      title: Daily speed (mph)
+      entities:
+      - entity: sensor.speed_radar_last_vehicle_speed
+        name: Speed
+      stat_types: [mean, max]
+      chart_type: line
+      period: day
+      days_to_show: 30
+      grid_options: {columns: 12}
+
+  - type: grid
+    column_span: 2
+    cards:
+    - type: heading
+      heading: Device health
+      heading_style: subtitle
+      icon: mdi:raspberry-pi
+    - type: entities
+      entities:
+      - entity: binary_sensor.speed_radar_radar_sensor
+        name: Radar module
+      - entity: sensor.speed_radar_wifi_signal
+      - entity: sensor.speed_radar_cpu_temperature
+      - entity: sensor.speed_radar_uptime
+      - entity: sensor.speed_radar_ip_address
+      - entity: sensor.speed_radar_speed_limit
