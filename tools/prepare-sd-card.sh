@@ -88,7 +88,11 @@ network_config = f"""network:
           password: {q(wifi['WIFI_PASSWORD'])}
 """
 
-meta_data = f"instance-id: speed-radar-{time.strftime('%Y%m%d%H%M%S')}\nlocal-hostname: {hostname}\n"
+# dsmode local: apply user-data before networking starts (the image's default).
+# Raspberry Pi OS's template spells the key instance_id; cloud-init's standard is
+# instance-id. Write both; a new value makes cloud-init run first-boot setup.
+instance = f"speed-radar-{time.strftime('%Y%m%d%H%M%S')}"
+meta_data = f"dsmode: local\ninstance-id: {instance}\ninstance_id: {instance}\nlocal-hostname: {hostname}\n"
 
 for name, content in [("user-data", user_data), ("network-config", network_config), ("meta-data", meta_data)]:
     with open(f"{boot}/{name}", "w") as f:
@@ -104,6 +108,8 @@ cp "$REPO/radar/speed_radar.py" "$REPO/pi/install.sh" "$REPO/pi/speed-radar.serv
 cp "$REPO/config/speed-radar.env" "$BOOT/speed-radar/speed-radar.env"
 echo "Copied radar software to $BOOT/speed-radar/"
 
+# Remove the ._* metadata files macOS adds to FAT volumes.
+command -v dot_clean >/dev/null && dot_clean -m "$BOOT" || true
 sync
 echo
 echo "Done. Eject with: diskutil eject \"$BOOT\""
