@@ -335,7 +335,12 @@ class SpeedRadarCard extends HTMLElement {
     }
     // Speed limit reference line, labeled
     svgEl("line", { x1: m.l, x2: width - m.r, y1: y(limit), y2: y(limit), stroke: "var(--over)", "stroke-width": 1 }, svg);
-    svgEl("text", { x: width - m.r, y: y(limit) - 4, "text-anchor": "end" }, svg).textContent = `Limit ${limit} mph`;
+    // Label sits on a surface-colored halo so dots never make it unreadable.
+    const limitLabel = svgEl("text", {
+      x: m.l + 6, y: y(limit) - 5, "text-anchor": "start",
+      stroke: "var(--surface-1)", "stroke-width": 4, "paint-order": "stroke", "stroke-linejoin": "round",
+    }, svg);
+    limitLabel.textContent = `Speed limit ${limit} mph`;
 
     const pts = data.map((v) => ({ v, px: x(v.ts), py: y(v.speed) }));
     for (const p of pts) {
@@ -345,6 +350,7 @@ class SpeedRadarCard extends HTMLElement {
         stroke: "var(--surface-1)", "stroke-width": 2,
       }, svg);
     }
+    svg.appendChild(limitLabel);
     const highlight = svgEl("circle", { r: 7, fill: "none", stroke: "var(--text-primary)", "stroke-width": 2, visibility: "hidden" }, svg);
 
     // Nearest-point hover: the pointer only has to be closest, within 24 px.
@@ -383,7 +389,7 @@ class SpeedRadarCard extends HTMLElement {
       const ts = d.getTime() / 1000;
       if (ts >= start) {
         const label = step >= 24 || d.getHours() === 0
-          ? d.toLocaleDateString([], { weekday: "short", day: "numeric" })
+          ? `${d.toLocaleDateString([], { weekday: "short" })} ${d.getDate()}`
           : d.toLocaleTimeString([], { hour: "numeric" });
         ticks.push({ ts, label });
       }
