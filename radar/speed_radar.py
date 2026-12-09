@@ -458,9 +458,13 @@ class SpeedRadar:
         threading.Thread(target=self._diagnostics_loop, daemon=True).start()
 
         radar = SimulatedRadar() if c.simulate else SerialRadar(c.serial_port)
+        last_error = None
         while not self.stop_event.is_set():
             try:
                 radar.open()
+                if last_error is not None:
+                    log.info("Radar recovered")
+                    last_error = None
                 self.radar_connected = True
                 self._send_diagnostics()
                 while not self.stop_event.is_set():
@@ -468,7 +472,10 @@ class SpeedRadar:
                     for signed_speed, when in self.detector.feed(speed, time.time()):
                         self._report(signed_speed, when)
             except Exception as e:  # serial unplugged, radar not found, etc.
-                log.error("Radar error: %s; retrying in 10 s", e)
+                # Log each distinct problem once, not every 10 s retry.
+                if str(e) != last_error:
+                    log.error("Radar error: %s; retrying every 10 s", e)
+                    last_error = str(e)
                 self.radar_connected = False
                 self._send_diagnostics()
                 radar.close()
