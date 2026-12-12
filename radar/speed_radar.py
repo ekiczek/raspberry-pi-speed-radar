@@ -23,7 +23,7 @@ try:
 except ImportError:  # only needed for real hardware
     serial = None
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 log = logging.getLogger("speed_radar")
 
 
@@ -108,6 +108,128 @@ def parse_reading(line, min_speed):
 
 
 # --------------------------------------------------------------------------
+# Radar module health
+# --------------------------------------------------------------------------
+class RadarHealth:
+    """Signs of life from the radar module, beyond "the serial port is open".
+
+    - readings per second: the module streams a reading ~9-10 times a second, even
+      with nothing in view ("0.0"). If lines stop arriving it is reopened.
+    - responding: every QUERY_EVERY seconds the module is asked to identify itself
+      ("??"); its reply includes a clock (seconds since it powered up), so a reset
+      of the module is noticed too.
+    - motion readings / max raw speed: how many readings in the last diagnostics
+      interval were not zero, and the fastest one, before the MIN_SPEED filter.
+      A radar outdoors sees something now and then (branches, people, cars);
+      hours of nothing but zeros means it is blocked or aimed away from the street.
+    """
+
+    QUERY_EVERY = 300
+    QUERY_TIMEOUT = 15
+    STALL_SECONDS = 30
+    MOTION_MIN = 0.1  # mph; the module's resolution is ~0.14 mph
+
+    def __init__(self, clock=time.time):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self.last_line = None
+        self.module_clock = None
+        self.module_reboots = 0
+        self.responding = None  # unknown until the first query is answered
+        self.query_sent = None
+        self.last_query = None
+        self._reset_window()
+
+    def _reset_window(self):
+        self.readings = 0
+        self.motion = 0
+        self.max_speed = 0.0
+        self.window_start = self._clock()
+
+    def opened(self):
+        """The radar was (re)opened: start the stall timer and query soon."""
+        with self._lock:
+            self.last_line = self._clock()
+            self.query_sent = None
+            self.last_query = None
+
+    def line(self, raw):
+        """Record one complete line from the radar (speed or JSON reply)."""
+        now = self._clock()
+        text = raw.strip()
+        with self._lock:
+            self.last_line = now
+            if not text:
+                return
+            if text.startswith("{"):
+                self._reply(text, now)
+                return
+            try:
+                speed = abs(float(text))
+            except ValueError:
+                return
+            self.readings += 1
+            if speed >= self.MOTION_MIN:
+                self.motion += 1
+                self.max_speed = max(self.max_speed, speed)
+
+    def _reply(self, text, now):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(data, dict) or "Clock" not in data:
+            return
+        try:
+            clock = float(data["Clock"])
+        except (TypeError, ValueError):
+            return
+        if self.module_clock is not None and clock < self.module_clock:
+            self.module_reboots += 1
+            log.warning("Radar module restarted (its clock went from %s to %s s)",
+                        int(self.module_clock), int(clock))
+        if self.responding is False:
+            log.info("Radar module is answering queries again")
+        self.module_clock = clock
+        self.responding = True
+        self.query_sent = None
+
+    def query_due(self):
+        now = self._clock()
+        with self._lock:
+            if self.query_sent is not None:
+                if now - self.query_sent > self.QUERY_TIMEOUT:
+                    if self.responding is not False:
+                        log.error("Radar module did not answer a status query")
+                    self.responding = False
+                    self.query_sent = None
+                return False
+            if self.last_query is None or now - self.last_query >= self.QUERY_EVERY:
+                self.query_sent = self.last_query = now
+                return True
+            return False
+
+    def stalled(self):
+        with self._lock:
+            return self.last_line is not None and self._clock() - self.last_line > self.STALL_SECONDS
+
+    def snapshot(self):
+        """Figures for the diagnostics message; starts a new counting window."""
+        with self._lock:
+            elapsed = max(self._clock() - self.window_start, 1e-6)
+            data = {
+                "readings_per_sec": round(self.readings / elapsed, 1),
+                "motion_readings": self.motion,
+                "max_raw_speed": round(self.max_speed, 1),
+                "module_responding": self.responding,
+                "module_uptime": int(self.module_clock) if self.module_clock is not None else None,
+                "module_reboots": self.module_reboots,
+            }
+            self._reset_window()
+            return data
+
+
+# --------------------------------------------------------------------------
 # Radar sources
 # --------------------------------------------------------------------------
 # OPS243-A setup commands (unchanged from the v1 AWS version).
@@ -158,6 +280,11 @@ class SerialRadar:
     def readline(self):
         return self.ser.readline().decode(errors="replace")
 
+    def query(self):
+        """Ask the module to describe itself; the JSON reply lines (one has its
+        clock) come back in the normal stream."""
+        self.ser.write(b"??")
+
     def close(self):
         if self.ser is not None:
             try:
@@ -188,7 +315,10 @@ class SimulatedRadar:
             self.next_vehicle = now + random.uniform(4, 15)
         if self.queue:
             return self.queue.pop(0)
-        return "\n"
+        return "0.0\n"
+
+    def query(self):
+        self.queue.append('{"Clock":%d}\n' % int(time.monotonic()))
 
     def close(self):
         pass
@@ -238,8 +368,10 @@ def read_first_line(path):
         return None
 
 
-def diagnostics(radar_connected):
+def diagnostics(radar_connected, health=None):
     data = {"radar_connected": radar_connected, "version": VERSION}
+    if health is not None:
+        data.update(health.snapshot())
     temp = read_first_line("/sys/class/thermal/thermal_zone0/temp")
     if temp:
         data["cpu_temp"] = round(int(temp) / 1000, 1)
@@ -378,6 +510,49 @@ class Publisher:
                 "device_class": "connectivity",
                 "entity_category": "diagnostic",
             },
+            ("sensor", "readings_per_second"): {
+                "name": "Radar readings per second",
+                "state_topic": self.t_diagnostics,
+                "value_template": "{{ value_json.readings_per_sec }}",
+                "unit_of_measurement": "readings/s",
+                "state_class": "measurement",
+                "entity_category": "diagnostic",
+                "icon": "mdi:pulse",
+            },
+            ("sensor", "motion_readings"): {
+                "name": "Radar motion readings",
+                "state_topic": self.t_diagnostics,
+                "value_template": "{{ value_json.motion_readings }}",
+                "unit_of_measurement": "readings",
+                "state_class": "measurement",
+                "entity_category": "diagnostic",
+                "icon": "mdi:motion-sensor",
+            },
+            ("sensor", "max_raw_speed"): {
+                "name": "Radar max raw speed",
+                "state_topic": self.t_diagnostics,
+                "value_template": "{{ value_json.max_raw_speed }}",
+                "unit_of_measurement": "mph",
+                "device_class": "speed",
+                "state_class": "measurement",
+                "entity_category": "diagnostic",
+            },
+            ("binary_sensor", "module_responding"): {
+                "name": "Radar module responding",
+                "state_topic": self.t_diagnostics,
+                "value_template": "{{ 'None' if value_json.module_responding is none "
+                                  "else ('ON' if value_json.module_responding else 'OFF') }}",
+                "device_class": "connectivity",
+                "entity_category": "diagnostic",
+            },
+            ("sensor", "module_uptime"): {
+                "name": "Radar module uptime",
+                "state_topic": self.t_diagnostics,
+                "value_template": "{{ value_json.module_uptime }}",
+                "unit_of_measurement": "s",
+                "device_class": "duration",
+                "entity_category": "diagnostic",
+            },
             ("sensor", "cpu_temperature"): {
                 "name": "CPU temperature",
                 "state_topic": self.t_diagnostics,
@@ -445,6 +620,7 @@ class SpeedRadar:
         self.store = Store(config.data_dir)
         self.publisher = Publisher(config)
         self.detector = VehicleDetector(config.quiet_seconds)
+        self.health = RadarHealth()
 
     def run(self):
         c = self.config
@@ -466,11 +642,19 @@ class SpeedRadar:
                     log.info("Radar recovered")
                     last_error = None
                 self.radar_connected = True
+                self.health.opened()
                 self._send_diagnostics()
                 while not self.stop_event.is_set():
-                    speed = parse_reading(radar.readline(), c.min_speed)
+                    raw = radar.readline()
+                    if raw.endswith("\n"):  # a whole line, not a 1 s read timeout
+                        self.health.line(raw)
+                    speed = parse_reading(raw, c.min_speed)
                     for signed_speed, when in self.detector.feed(speed, time.time()):
                         self._report(signed_speed, when)
+                    if self.health.stalled():
+                        raise OSError("radar stopped sending readings; reopening it")
+                    if self.health.query_due():
+                        radar.query()
             except Exception as e:  # serial unplugged, radar not found, etc.
                 # Log each distinct problem once, not every 10 s retry.
                 if str(e) != last_error:
@@ -500,7 +684,7 @@ class SpeedRadar:
         self.publisher.publish_totals(dict(self.store.totals))
 
     def _send_diagnostics(self):
-        self.publisher.publish_diagnostics(diagnostics(self.radar_connected))
+        self.publisher.publish_diagnostics(diagnostics(self.radar_connected, self.health))
 
     def _diagnostics_loop(self):
         while not self.stop_event.wait(self.config.diagnostics_interval):

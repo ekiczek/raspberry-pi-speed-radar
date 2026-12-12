@@ -24,11 +24,15 @@ OPS243-A radar --USB--> Raspberry Pi --Wi-Fi/MQTT--> Mosquitto add-on --> Home A
   |---|---|
   | `sensor.speed_radar_last_vehicle_speed` | Speed of the most recent vehicle (mph), with direction and time as attributes. Every vehicle is recorded, even at the same speed. |
   | `sensor.speed_radar_vehicles`, `sensor.speed_radar_speeders` | Lifetime counts (all vehicles; vehicles over the limit) |
-  | `binary_sensor.speed_radar_radar_sensor` | Whether the radar module is responding (unavailable when the Pi is offline) |
+  | `binary_sensor.speed_radar_radar_sensor` | Whether the radar module is sending readings (unavailable when the Pi is offline). After 30 s with no readings the Pi reopens the radar. |
+  | `binary_sensor.speed_radar_module_responding` | Whether the module answered its last status query. Every 5 minutes the Pi sends `??`; the reply includes the module's clock. |
+  | `sensor.speed_radar_readings_per_second` | Readings the module sent in the last minute, per second (normally ~9, including `0.0` with nothing in view) |
+  | `sensor.speed_radar_motion_readings`, `sensor.speed_radar_max_raw_speed` | Non-zero readings in the last minute and the fastest, before the `MIN_SPEED` filter. Hours of zeros mean the radar is blocked or aimed away from the street. |
+  | `sensor.speed_radar_module_uptime` | Seconds since the radar module powered up (a drop means it reset) |
   | `sensor.speed_radar_wifi_signal`, `_cpu_temperature`, `_uptime`, `_ip_address`, `_speed_limit` | Device health |
 
-- [`homeassistant/packages/speed_radar.yaml`](homeassistant/packages/speed_radar.yaml) adds daily counts and a notification when the radar is offline for 30 minutes.
-- The **Speed Radar dashboard** ([`homeassistant/dashboards/speed_radar.yaml`](homeassistant/dashboards/speed_radar.yaml)) uses a custom card ([`homeassistant/www/speed-radar-card.js`](homeassistant/www/speed-radar-card.js)) to show every vehicle for the last 24 hours to 7 days: a speed scatter plot with the limit line, a speed distribution, and the vehicle count, number over the limit, average, 85th percentile and fastest. Built-in statistics graphs show daily trends indefinitely.
+- [`homeassistant/packages/speed_radar.yaml`](homeassistant/packages/speed_radar.yaml) adds daily counts and notifications: radar offline or not sending readings for 30 minutes, module not answering status queries for 15 minutes, and no vehicle counted for 3 daytime hours (09:00-19:00; the radar can stream valid zero readings while seeing nothing).
+- The **Speed Radar dashboard** ([`homeassistant/dashboards/speed_radar.yaml`](homeassistant/dashboards/speed_radar.yaml)) uses a custom card ([`homeassistant/www/speed-radar-card.js`](homeassistant/www/speed-radar-card.js)) to show every vehicle for the last hour to 7 days: a speed scatter plot with the limit line, a speed distribution, and the vehicle count, number over the limit, average, 85th percentile and fastest. Built-in statistics graphs show daily trends indefinitely.
 
 Recent data: Home Assistant keeps every vehicle for 10 days (the recorder default). Daily and hourly statistics are kept indefinitely. The Pi's CSV keeps every vehicle indefinitely.
 
@@ -42,7 +46,7 @@ Recent data: Home Assistant keeps every vehicle for 10 days (the recorder defaul
    ```yaml
    lovelace:
      resources:
-       - url: /local/speed-radar-card.js?v=1
+       - url: /local/speed-radar-card.js?v=2
          type: module
      dashboards:
        speed-radar:

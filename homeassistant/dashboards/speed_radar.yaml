@@ -1,7 +1,7 @@
 # Dashboard /speed-radar - YAML mode.
 # Source: github.com/ekiczek/raspberry-pi-speed-radar (homeassistant/).
 # Edit here; changes show on browser refresh (no restart needed).
-#   Recent traffic (last 24 h - 7 days, every vehicle) -> custom:speed-radar-card
+#   Recent traffic (last 1 h - 7 days, every vehicle)  -> custom:speed-radar-card
 #   Long-term trends (daily, kept indefinitely)        -> long-term statistics
 #   Device health                                      -> diagnostics from the Pi
 
@@ -88,7 +88,17 @@ views:
     - type: entities
       entities:
       - entity: binary_sensor.speed_radar_radar_sensor
-        name: Radar module
+        name: Radar sending readings
+      - entity: binary_sensor.speed_radar_module_responding
+        name: Radar answering status checks
+      - entity: sensor.speed_radar_readings_per_second
+        name: Readings per second
+      - entity: sensor.speed_radar_motion_readings
+        name: Motion readings (last minute)
+      - entity: sensor.speed_radar_max_raw_speed
+        name: Fastest raw reading (last minute)
+      - entity: sensor.speed_radar_module_uptime
+        name: Radar module uptime
       - entity: sensor.speed_radar_wifi_signal
       - entity: sensor.speed_radar_cpu_temperature
       - entity: sensor.speed_radar_uptime

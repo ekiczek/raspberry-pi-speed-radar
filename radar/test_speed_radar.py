@@ -76,5 +76,88 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(len(lines), 3)
 
 
+class FakeClock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class RadarHealthTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock()
+        self.h = sr.RadarHealth(clock=self.clock)
+        self.h.opened()
+
+    def test_counts_readings_and_motion(self):
+        for line in ["0.0\r\n"] * 7 + ["-0.14\r\n", "12.3\r\n", "{\"Units\":\"mph\"}\r\n"]:
+            self.h.line(line)
+        self.clock.t += 2
+        snap = self.h.snapshot()
+        self.assertEqual(snap["readings_per_sec"], 4.5)  # 9 speed lines / 2 s
+        self.assertEqual(snap["motion_readings"], 2)
+        self.assertEqual(snap["max_raw_speed"], 12.3)
+        # a new window starts after each snapshot
+        self.clock.t += 1
+        self.assertEqual(self.h.snapshot()["readings_per_sec"], 0.0)
+
+    def test_stall_after_silence(self):
+        self.clock.t += 29
+        self.assertFalse(self.h.stalled())
+        self.clock.t += 2
+        self.assertTrue(self.h.stalled())
+        self.h.line("0.0\n")
+        self.assertFalse(self.h.stalled())
+
+    def test_query_answered(self):
+        self.assertIsNone(self.h.snapshot()["module_responding"])
+        self.assertTrue(self.h.query_due())  # first query right after opening
+        self.assertFalse(self.h.query_due())  # waiting for the reply
+        self.h.line('{"Clock":275513}\r\n')
+        snap = self.h.snapshot()
+        self.assertTrue(snap["module_responding"])
+        self.assertEqual(snap["module_uptime"], 275513)
+        self.assertFalse(self.h.query_due())
+        self.clock.t += sr.RadarHealth.QUERY_EVERY
+        self.assertTrue(self.h.query_due())
+
+    def test_query_not_answered(self):
+        self.assertTrue(self.h.query_due())
+        self.clock.t += sr.RadarHealth.QUERY_TIMEOUT + 1
+        self.assertFalse(self.h.query_due())
+        self.assertFalse(self.h.snapshot()["module_responding"])
+        self.clock.t += sr.RadarHealth.QUERY_EVERY
+        self.assertTrue(self.h.query_due())  # tries again later
+
+    def test_module_restart_detected(self):
+        self.h.line('{"Clock":5000}\n')
+        self.h.line('{"Clock":12}\n')
+        self.assertEqual(self.h.snapshot()["module_reboots"], 1)
+
+    def test_bad_replies_ignored(self):
+        for line in ['{"Clock":"x"}\n', "{broken\n", "[1,2]\n", "garbage\n", "\n"]:
+            self.h.line(line)
+        snap = self.h.snapshot()
+        self.assertIsNone(snap["module_responding"])
+        self.assertEqual(snap["readings_per_sec"], 0.0)
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_includes_health(self):
+        h = sr.RadarHealth(clock=FakeClock())
+        data = sr.diagnostics(True, h)
+        for key in ("radar_connected", "readings_per_sec", "motion_readings",
+                    "max_raw_speed", "module_responding", "module_uptime"):
+            self.assertIn(key, data)
+
+
+class ParseReadingNoMinimumTest(unittest.TestCase):
+    def test_min_speed_zero(self):
+        self.assertIsNone(sr.parse_reading("0.0\n", 0))
+        self.assertIsNone(sr.parse_reading("0.27\n", 0))  # rounds to 0
+        self.assertEqual(sr.parse_reading("-3.4\n", 0), -3)
+
+
 if __name__ == "__main__":
     unittest.main()
