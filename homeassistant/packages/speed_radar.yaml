@@ -4,6 +4,15 @@
 # MQTT discovery; this package adds daily counts and an alert. Dashboard:
 # dashboards/speed_radar.yaml, card: www/speed-radar-card.js.
 
+# No-cars alert (2026-12-12): the radar can stream valid "0.0" readings while seeing
+# nothing (aim/obstruction), so binary_sensor.speed_radar_radar_sensor stays on. Alert
+# when no vehicle has been counted for 3 h between 09:00 and 19:00; notify again
+# when detections resume. (An HA restart resets last_changed, delaying the alert.)
+input_boolean:
+  speed_radar_quiet_alerted:
+    name: Speed radar no-cars alert sent
+    icon: mdi:car-off
+
 utility_meter:
   speed_radar_vehicles_today:
     unique_id: speed_radar_vehicles_today
@@ -21,14 +30,23 @@ automation:
     alias: Speed radar - offline alert
     mode: queued
     triggers:
-      # unavailable = the Pi is off the network; off = the radar module is not responding.
+      # unavailable = the Pi is off the network; off = the radar module is not sending
+      # readings (since v2.1.0 the Pi reopens it after 30 s of silence).
       - trigger: state
         entity_id: binary_sensor.speed_radar_radar_sensor
         to: ["off", "unavailable"]
         for: "00:30:00"
         id: down
+      # v2.1.0: the module stopped answering its 5-minute status query ("??").
       - trigger: state
-        entity_id: binary_sensor.speed_radar_radar_sensor
+        entity_id: binary_sensor.speed_radar_module_responding
+        to: "off"
+        for: "00:15:00"
+        id: down
+      - trigger: state
+        entity_id:
+          - binary_sensor.speed_radar_radar_sensor
+          - binary_sensor.speed_radar_module_responding
         from: ["off", "unavailable"]
         to: "on"
         id: up
@@ -37,7 +55,8 @@ automation:
       - condition: template
         value_template: >-
           {{ trigger.id == 'down' or
-             (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 1800 }}
+             (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >=
+               (900 if 'module_responding' in trigger.entity_id else 1800) }}
     actions:
       - action: notify.send_message
         target:
@@ -46,6 +65,66 @@ automation:
           title: "Speed radar {{ 'DOWN' if trigger.id == 'down' else 'back up' }}"
           message: |-
             {% if trigger.id == 'down' and trigger.to_state.state == 'unavailable' %}The radar Pi has been off the network for 30 minutes.
-            {% elif trigger.id == 'down' %}The Pi is online but the radar module has not responded for 30 minutes.
+            {% elif trigger.id == 'down' and 'module_responding' in trigger.entity_id %}The radar module has not answered its status query for 15 minutes (it may still be sending readings).
+            {% elif trigger.id == 'down' %}The Pi is online but the radar module has not sent readings for 30 minutes.
             {% else %}The speed radar is working again.{% endif %}
             Check: ssh speed-radar 'systemctl status speed-radar; journalctl -u speed-radar -n 30'
+
+  - id: speed_radar_no_vehicles_alert
+    alias: Speed radar - no cars detected
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+    conditions:
+      - condition: time
+        after: "09:00:00"
+        before: "19:00:00"
+      - condition: state
+        entity_id: input_boolean.speed_radar_quiet_alerted
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.speed_radar_radar_sensor
+        state: "on"   # offline is covered by speed_radar_offline_alert
+      - condition: template
+        value_template: >-
+          {{ (now() - states.sensor.speed_radar_vehicles.last_changed).total_seconds() > 3 * 3600 }}
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.speed_radar_quiet_alerted
+      - action: notify.send_message
+        target:
+          entity_id: notify.home_assistant_ethan
+        data:
+          title: Speed radar isn't seeing cars
+          message: >-
+            No vehicle counted since {{ as_local(states.sensor.speed_radar_vehicles.last_changed).strftime('%-I:%M %p') }}
+            (3+ hours of daytime). The radar is online and reporting, but sees nothing moving -
+            check it in the tree (aim, branches, moisture/frost on its face).
+            Then: ssh speed-radar 'sudo systemctl restart speed-radar'
+
+  - id: speed_radar_vehicles_resumed
+    alias: Speed radar - cars detected again
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.speed_radar_vehicles
+        not_from: [unavailable, unknown]
+        not_to: [unavailable, unknown]
+    conditions:
+      - condition: state
+        entity_id: input_boolean.speed_radar_quiet_alerted
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.speed_radar_quiet_alerted
+      - action: notify.send_message
+        target:
+          entity_id: notify.home_assistant_ethan
+        data:
+          title: Speed radar is seeing cars again
+          message: >-
+            Vehicle counted at {{ now().strftime('%-I:%M %p') }}
+            ({{ states('sensor.speed_radar_last_vehicle_speed') }} mph).

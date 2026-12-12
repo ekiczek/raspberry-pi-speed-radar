@@ -12,6 +12,8 @@
  * sensor uses force_update), timed by the radar's own "ts" attribute.
  */
 const RANGES = [
+  { hours: 1, label: "1 hour" },
+  { hours: 6, label: "6 hours" },
   { hours: 24, label: "24 hours" },
   { hours: 72, label: "3 days" },
   { hours: 168, label: "7 days" },
@@ -377,23 +379,35 @@ class SpeedRadarCard extends HTMLElement {
   }
 
   _timeTicks(start, end, width) {
-    const hours = (end - start) / 3600;
+    // Steps in minutes, so the 1-hour and 6-hour ranges get useful labels too.
+    const minutes = (end - start) / 60;
     const maxTicks = Math.max(2, Math.floor(width / 70));
-    const steps = [1, 2, 3, 6, 12, 24, 48];
-    const step = steps.find((h) => hours / h <= maxTicks) || 48;
+    const steps = [10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880];
+    const step = steps.find((m) => minutes / m <= maxTicks) || 2880;
     const ticks = [];
     const d = new Date(start * 1000);
-    d.setMinutes(0, 0, 0);
-    d.setHours(Math.ceil(d.getHours() / Math.min(step, 24)) * Math.min(step, 24));
+    d.setSeconds(0, 0);
+    if (step < 60) {
+      d.setMinutes(Math.ceil(d.getMinutes() / step) * step);
+    } else {
+      const hoursStep = Math.min(step / 60, 24);
+      d.setMinutes(0);
+      d.setHours(Math.ceil(d.getHours() / hoursStep) * hoursStep);
+    }
     while (d.getTime() / 1000 <= end) {
       const ts = d.getTime() / 1000;
       if (ts >= start) {
-        const label = step >= 24 || d.getHours() === 0
-          ? `${d.toLocaleDateString([], { weekday: "short" })} ${d.getDate()}`
-          : d.toLocaleTimeString([], { hour: "numeric" });
+        let label;
+        if (step >= 1440 || (d.getHours() === 0 && d.getMinutes() === 0 && step >= 60)) {
+          label = `${d.toLocaleDateString([], { weekday: "short" })} ${d.getDate()}`;
+        } else if (step < 60) {
+          label = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        } else {
+          label = d.toLocaleTimeString([], { hour: "numeric" });
+        }
         ticks.push({ ts, label });
       }
-      d.setHours(d.getHours() + step);
+      d.setMinutes(d.getMinutes() + step);
     }
     return ticks;
   }
